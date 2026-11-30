@@ -77,6 +77,10 @@ pub struct Store {
     pub last: String,
     /// UI theme: "system", "light" or "dark" (empty means system)
     pub theme: String,
+    /// unix time of the last automatic update check (0 = never)
+    pub update_checked: u64,
+    /// a release version the user chose to skip
+    pub skip_version: String,
 }
 
 impl Store {
@@ -96,6 +100,12 @@ impl Store {
         }
         if !self.theme.is_empty() {
             out += &format!("theme={}\n", self.theme);
+        }
+        if self.update_checked != 0 {
+            out += &format!("update_checked={}\n", self.update_checked);
+        }
+        if !self.skip_version.is_empty() {
+            out += &format!("skip_version={}\n", self.skip_version);
         }
         for c in &self.connections {
             out += &format!("\n[{}]\n", c.name);
@@ -176,6 +186,8 @@ fn parse_store(text: &str, path: PathBuf) -> Store {
             Some(c) => c.set(k.trim(), unquote(v)),
             None if k.trim() == "last" => store.last = unquote(v),
             None if k.trim() == "theme" => store.theme = unquote(v),
+            None if k.trim() == "update_checked" => store.update_checked = unquote(v).parse().unwrap_or(0),
+            None if k.trim() == "skip_version" => store.skip_version = unquote(v),
             None => {}
         }
     }
@@ -216,12 +228,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("s3surfer-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(STORE_FILE);
-        let store = Store { path: path.clone(), connections: vec![a.clone(), b.clone()], last: "prod".into(), theme: "dark".into() };
+        let store = Store {
+            path: path.clone(),
+            connections: vec![a.clone(), b.clone()],
+            last: "prod".into(),
+            theme: "dark".into(),
+            update_checked: 1_700_000_000,
+            skip_version: "0.3.0".into(),
+        };
         store.save().unwrap();
         let back = parse_store(&std::fs::read_to_string(&path).unwrap(), path);
         assert_eq!(back.connections, vec![a, b]);
         assert_eq!(back.last, "prod");
         assert_eq!(back.theme, "dark");
+        assert_eq!(back.update_checked, 1_700_000_000);
+        assert_eq!(back.skip_version, "0.3.0");
         assert_eq!(back.initial().unwrap().name, "prod");
         let _ = std::fs::remove_dir_all(dir);
     }
