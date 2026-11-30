@@ -193,11 +193,20 @@ impl App {
             dialog: Dialog::None,
             start_at: std::env::args().nth(1).and_then(|a| parse_location(&a)),
         };
+        cc.egui_ctx.set_theme(theme_from_str(&app.store.theme));
         match app.store.initial().cloned() {
             Some(c) if c.is_complete() => app.connect_to(c),
             other => app.open_manager(other.map(|c| c.name).as_deref()),
         }
         app
+    }
+
+    fn set_theme(&mut self, pref: egui::ThemePreference) {
+        self.ctx.set_theme(pref);
+        self.store.theme = theme_to_str(pref).into();
+        if let Err(e) = self.store.save() {
+            self.show_error("Could not save theme", e);
+        }
     }
 
     fn notifier(&self) -> Notifier {
@@ -1220,6 +1229,7 @@ impl eframe::App for App {
             self.rebuild_view();
         }
         let mut actions = Vec::new();
+        let mut theme_choice = None;
 
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
@@ -1247,6 +1257,28 @@ impl eframe::App for App {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
+                ui.menu_button("View", |ui| {
+                    ui.menu_button("Theme", |ui| {
+                        let current = ctx.options(|o| o.theme_preference);
+                        for (pref, label) in [
+                            (egui::ThemePreference::System, "Follow system"),
+                            (egui::ThemePreference::Light, "Light"),
+                            (egui::ThemePreference::Dark, "Dark"),
+                        ] {
+                            if ui.radio(current == pref, label).clicked() {
+                                theme_choice = Some(pref);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let dark = ctx.theme() == egui::Theme::Dark;
+                    let (icon, tip) = if dark { ("☀", "Switch to light theme") } else { ("🌙", "Switch to dark theme") };
+                    if ui.button(icon).on_hover_text(tip).clicked() {
+                        theme_choice = Some(if dark { egui::Theme::Light } else { egui::Theme::Dark }.into());
+                    }
+                });
             });
         });
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui, &mut actions));
@@ -1255,6 +1287,9 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         self.keys(&ctx, &mut actions);
 
+        if let Some(pref) = theme_choice {
+            self.set_theme(pref);
+        }
         for a in actions {
             self.act(a);
         }
@@ -1367,6 +1402,22 @@ fn connection_manager(ui: &mut egui::Ui, m: &mut Manager, active: &str, store_pa
 }
 
 // ----------------------------------------------------------------------------- helpers
+
+fn theme_from_str(s: &str) -> egui::ThemePreference {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "light" => egui::ThemePreference::Light,
+        "dark" => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
+    }
+}
+
+fn theme_to_str(p: egui::ThemePreference) -> &'static str {
+    match p {
+        egui::ThemePreference::Light => "light",
+        egui::ThemePreference::Dark => "dark",
+        egui::ThemePreference::System => "system",
+    }
+}
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
