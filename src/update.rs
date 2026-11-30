@@ -44,6 +44,10 @@ pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("crate version is semver")
 }
 
+pub fn repo_page() -> String {
+    format!("https://github.com/{REPO}")
+}
+
 pub fn releases_page() -> String {
     format!("https://github.com/{REPO}/releases/latest")
 }

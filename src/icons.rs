@@ -38,6 +38,7 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+    GitHub,
 }
 
 struct Pen<'a> {
@@ -233,6 +234,7 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             p.rrect(0.25, 0.35, 0.65, 0.75, 0.04);
             p.line(&[(0.35, 0.35), (0.35, 0.25), (0.75, 0.25), (0.75, 0.65), (0.65, 0.65)]);
         }
+        Icon::GitHub => github(p),
         Icon::Open => {
             p.line(&[(0.46, 0.2), (0.2, 0.2), (0.2, 0.8), (0.8, 0.8), (0.8, 0.54)]);
             p.line(&[(0.5, 0.5), (0.82, 0.18)]);
@@ -276,6 +278,49 @@ pub fn logo(painter: &Painter, rect: Rect, a: Color32, b: Color32) {
     let inner = hex(r * 0.42);
     painter.add(Shape::convex_polygon(inner, Color32::from_black_alpha(90), Stroke::NONE));
     painter.add(Shape::closed_line(hex(r * 0.42), Stroke::new(1.5, Color32::from_white_alpha(220))));
+}
+
+/// Octocat outline (head, ears and tail), traced from cubic Béziers on a 24-unit grid.
+fn github(p: &Pen<'_>) {
+    type Pt = (f32, f32);
+    fn trace(start: Pt, curves: &[[Pt; 3]]) -> Vec<(f32, f32)> {
+        let mut pts = vec![start];
+        let mut a = start;
+        for &[b, c, d] in curves {
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                let u = 1.0 - t;
+                let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                pts.push((
+                    w[0] * a.0 + w[1] * b.0 + w[2] * c.0 + w[3] * d.0,
+                    w[0] * a.1 + w[1] * b.1 + w[2] * c.1 + w[3] * d.1,
+                ));
+            }
+            a = d;
+        }
+        pts.iter().map(|&(x, y)| (x / 24.0, y / 24.0)).collect()
+    }
+    let mut head = vec![(15.0 / 24.0, 22.0 / 24.0)];
+    head.extend(trace(
+        (15.0, 18.0),
+        &[
+            [(15.0, 16.7), (14.6, 15.4), (14.0, 14.5)],
+            [(17.0, 14.5), (20.0, 12.5), (20.0, 9.0)],
+            [(20.08, 7.75), (19.73, 6.52), (19.0, 5.5)],
+            [(19.28, 4.35), (19.28, 3.15), (19.0, 2.0)],
+            [(19.0, 2.0), (18.0, 2.0), (16.0, 3.5)],
+            [(13.36, 3.0), (10.64, 3.0), (8.0, 3.5)],
+            [(6.0, 2.0), (5.0, 2.0), (5.0, 2.0)],
+            [(4.7, 3.15), (4.7, 4.35), (5.0, 5.5)],
+            [(4.35, 6.5), (4.0, 7.75), (4.0, 9.0)],
+            [(4.0, 12.5), (7.0, 14.5), (10.0, 14.5)],
+            [(9.61, 14.99), (9.32, 15.55), (9.15, 16.15)],
+            [(8.98, 16.75), (8.93, 17.38), (9.0, 18.0)],
+        ],
+    ));
+    head.push((9.0 / 24.0, 22.0 / 24.0));
+    p.line(&head);
+    p.line(&trace((9.0, 18.0), &[[(4.49, 20.0), (4.0, 16.0), (2.0, 16.0)]]));
 }
 
 fn moon(p: &Pen<'_>) {

@@ -823,6 +823,11 @@ impl App {
                         }
                     }
                 });
+
+                // project repository
+                if theme::icon_button(ui, Icon::GitHub, "S3 Surfer on GitHub", true).clicked() {
+                    let _ = open::that_detached(update::repo_page());
+                }
                 ui.add_space(4.0);
 
                 // update available
