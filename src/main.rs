@@ -57,7 +57,11 @@ fn main() -> eframe::Result {
             .with_title("S3 Surfer")
             .with_decorations(false)
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([900.0, 520.0]),
+            .with_min_inner_size([900.0, 520.0])
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
+                    .expect("embedded icon is a valid PNG"),
+            ),
         ..Default::default()
     };
     eframe::run_native("S3 Surfer", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
