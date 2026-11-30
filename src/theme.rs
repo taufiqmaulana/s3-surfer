@@ -137,19 +137,21 @@ pub fn semibold(size: f32) -> FontId {
 }
 
 fn style(p: Palette, theme: Theme) -> egui::Style {
-    let mut s = egui::Style::default();
-    s.visuals = match theme {
-        Theme::Dark => egui::Visuals::dark(),
-        Theme::Light => egui::Visuals::light(),
+    let mut s = egui::Style {
+        visuals: match theme {
+            Theme::Dark => egui::Visuals::dark(),
+            Theme::Light => egui::Visuals::light(),
+        },
+        text_styles: [
+            (TextStyle::Small, FontId::proportional(11.5)),
+            (TextStyle::Body, FontId::proportional(14.0)),
+            (TextStyle::Button, FontId::proportional(14.0)),
+            (TextStyle::Heading, semibold(19.0)),
+            (TextStyle::Monospace, FontId::monospace(13.0)),
+        ]
+        .into(),
+        ..Default::default()
     };
-    s.text_styles = [
-        (TextStyle::Small, FontId::proportional(11.5)),
-        (TextStyle::Body, FontId::proportional(14.0)),
-        (TextStyle::Button, FontId::proportional(14.0)),
-        (TextStyle::Heading, semibold(19.0)),
-        (TextStyle::Monospace, FontId::monospace(13.0)),
-    ]
-    .into();
 
     let sp = &mut s.spacing;
     sp.item_spacing = vec2(8.0, 6.0);

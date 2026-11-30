@@ -295,10 +295,10 @@ fn moon(p: &Pen<'_>) {
         .map(|a| c + Vec2::angled(a) * rc)
         .filter(|pt| inside(*pt, o, ro))
         .collect();
-    if let (Some(last), Some(first), Some(end)) = (outer.last(), inner.first(), inner.last()) {
-        if (*last - *first).length() > (*last - *end).length() {
-            inner.reverse();
-        }
+    if let (Some(last), Some(first), Some(end)) = (outer.last(), inner.first(), inner.last())
+        && (*last - *first).length() > (*last - *end).length()
+    {
+        inner.reverse();
     }
     let pts: Vec<(f32, f32)> = outer.into_iter().chain(inner).map(|v| (v.x, v.y)).collect();
     p.closed(&pts);

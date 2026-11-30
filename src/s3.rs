@@ -33,10 +33,10 @@ where
     E: ProvideErrorMetadata + std::error::Error + 'static,
     R: std::fmt::Debug + Send + Sync + 'static,
 {
-    if let SdkError::ServiceError(se) = &e {
-        if let Some(code) = se.err().code() {
-            return anyhow!("{code}: {}", se.err().message().unwrap_or("no message"));
-        }
+    if let SdkError::ServiceError(se) = &e
+        && let Some(code) = se.err().code()
+    {
+        return anyhow!("{code}: {}", se.err().message().unwrap_or("no message"));
     }
     anyhow!("{}", DisplayErrorContext(e))
 }

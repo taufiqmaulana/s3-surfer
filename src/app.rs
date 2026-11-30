@@ -1250,10 +1250,10 @@ impl App {
                     if theme::button(ui, ok_kind, None, ok, true).clicked() {
                         *outcome = Outcome::Confirm;
                     }
-                    if let Some(c) = cancel {
-                        if theme::button(ui, Kind::Ghost, None, c, true).clicked() {
-                            *outcome = Outcome::Close;
-                        }
+                    if let Some(c) = cancel
+                        && theme::button(ui, Kind::Ghost, None, c, true).clicked()
+                    {
+                        *outcome = Outcome::Close;
                     }
                 });
             };

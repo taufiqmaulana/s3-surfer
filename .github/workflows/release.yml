@@ -1,0 +1,64 @@
+# Builds a signed Windows release when a `v*` tag is pushed and attaches it to a
+# DRAFT GitHub release. Publishing the draft is what makes the update visible to
+# the in-app updater (GitHub's "latest release" ignores drafts).
+#
+# Requires the repository secret UPDATE_SIGNING_KEY: an Ed25519 private key in
+# PEM form whose public half is UPDATE_PUBLIC_KEY in src/update.rs.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASSET: s3surfer-windows-x86_64.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches Cargo.toml version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+      - name: Sign and checksum
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp target/release/s3surfer.exe "dist/$ASSET"
+          cd dist
+          umask 077
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/key.pem" -in "$ASSET" -out "$ASSET.sig"
+          rm "$RUNNER_TEMP/key.pem"
+          test "$(stat -c %s "$ASSET.sig")" -eq 64
+          sha256sum "$ASSET" "$ASSET.sig" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+            --title "S3 Surfer ${GITHUB_REF_NAME#v}" \
+            "dist/$ASSET" "dist/$ASSET.sig" dist/SHA256SUMS
