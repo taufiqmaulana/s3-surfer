@@ -4,9 +4,11 @@ mod app;
 mod browser;
 mod config;
 mod http;
+mod icons;
 mod manager;
 mod ops;
 mod s3;
+mod theme;
 
 use eframe::egui;
 
@@ -52,8 +54,9 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("S3 Browser")
-            .with_inner_size([1150.0, 720.0])
-            .with_min_inner_size([700.0, 400.0]),
+            .with_decorations(false)
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([900.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native("S3 Browser", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
