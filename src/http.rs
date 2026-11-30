@@ -69,6 +69,15 @@ impl TlsHttpClient {
             .build(https);
         Ok(Self { client })
     }
+
+    /// Plain GET outside the AWS SDK (used by the updater). Redirects are not followed.
+    pub async fn get(&self, url: &str, accept: &str) -> anyhow::Result<http::Response<hyper::body::Incoming>> {
+        let req = http::Request::get(url)
+            .header(http::header::USER_AGENT, concat!("s3surfer/", env!("CARGO_PKG_VERSION")))
+            .header(http::header::ACCEPT, accept)
+            .body(SdkBody::empty())?;
+        Ok(self.client.request(req).await?)
+    }
 }
 
 fn native_roots() -> RootCertStore {

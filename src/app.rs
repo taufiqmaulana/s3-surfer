@@ -21,6 +21,7 @@ use crate::ops::{self, file_name};
 use crate::icons::{self, Icon};
 use crate::s3::{Cancelled, Entry, S3, Transfer, fmt_time, human_size};
 use crate::theme::{self, Kind, Palette};
+use crate::update::{self, Release};
 
 // ----------------------------------------------------------------------------- types
 
@@ -33,6 +34,9 @@ enum Msg {
     OpFailed { err: String, refresh: bool, cancelled: bool },
     Info { title: String, text: String },
     Copy { text: String, status: String },
+    UpdateChecked { result: Result<Option<Release>, String>, manual: bool },
+    UpdateDownloaded(Vec<u8>),
+    UpdateFailed { err: String, cancelled: bool },
 }
 
 #[derive(Clone)]
@@ -68,6 +72,8 @@ enum Action {
     Connections,
     SwitchConnection(String),
     Disconnect,
+    CheckUpdates,
+    ShowUpdate,
 }
 
 enum Dialog {
@@ -77,6 +83,8 @@ enum Dialog {
     ConfirmOverwrite { names: Vec<String>, then: Pending },
     Input { title: String, label: String, value: String, kind: InputKind },
     Connections(Manager),
+    Update(Release),
+    UpdateFailed { text: String, page: String },
 }
 
 enum Pending {
@@ -95,6 +103,8 @@ enum Outcome {
     Keep,
     Close,
     Confirm,
+    /// the dialog's secondary action (e.g. "Skip this version")
+    Alt,
 }
 
 // ----------------------------------------------------------------------------- app
@@ -129,6 +139,9 @@ pub struct App {
     transfer: Option<Arc<Transfer>>,
     dialog: Dialog,
     start_at: Option<(String, String)>,
+    /// a newer release the user has not skipped; shown as a header button
+    update: Option<Release>,
+    checking_update: bool,
 }
 
 impl App {
@@ -162,7 +175,13 @@ impl App {
             transfer: None,
             dialog: Dialog::None,
             start_at: std::env::args().nth(1).and_then(|a| browser::parse_location(&a)),
+            update: None,
+            checking_update: false,
         };
+        update::cleanup_old();
+        if update::is_due(app.store.update_checked, update::now_secs()) {
+            app.check_updates(false);
+        }
         theme::install(&cc.egui_ctx);
         cc.egui_ctx.set_theme(theme_from_str(&app.store.theme));
         match app.store.initial().cloned() {
@@ -192,6 +211,95 @@ impl App {
 
     fn info(&mut self, title: &str, text: &str) {
         self.dialog = Dialog::Info { title: title.into(), text: text.into() };
+    }
+
+    // ------------------------------------------------------------------ updates
+
+    /// Looks for a newer release. Automatic checks wait a few seconds so they do
+    /// not compete with startup, and stay silent unless an update is found.
+    fn check_updates(&mut self, manual: bool) {
+        if self.checking_update {
+            return;
+        }
+        self.checking_update = true;
+        if manual {
+            self.status = "Checking for updates...".into();
+        }
+        let n = self.notifier();
+        self.rt.spawn(async move {
+            if !manual {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            let result = update::check().await.map_err(|e| format!("{e:#}"));
+            n.send(Msg::UpdateChecked { result, manual });
+        });
+    }
+
+    fn on_update_checked(&mut self, result: Result<Option<Release>, String>, manual: bool) {
+        self.checking_update = false;
+        if manual {
+            self.status = "Ready".into();
+        }
+        if result.is_ok() {
+            self.store.update_checked = update::now_secs();
+            let _ = self.store.save();
+        }
+        match result {
+            Ok(Some(rel)) => {
+                if manual || rel.version.to_string() != self.store.skip_version {
+                    self.update = Some(rel.clone());
+                }
+                if manual && matches!(self.dialog, Dialog::None) {
+                    self.dialog = Dialog::Update(rel);
+                }
+            }
+            Ok(None) => {
+                self.update = None;
+                if manual {
+                    let text = format!("S3 Surfer {} is the latest version.", update::current_version());
+                    self.info("No updates available", &text);
+                }
+            }
+            Err(e) if manual => self.show_error("Could not check for updates", e),
+            Err(_) => {}
+        }
+    }
+
+    /// Downloads and verifies the release in the background (progress in the
+    /// status bar, cancellable); `on_update_downloaded` installs it.
+    fn start_update(&mut self, rel: Release) {
+        if self.transfer.is_some() {
+            return self.info("Busy", "Wait for the current operation to finish, then try again.");
+        }
+        let t = Arc::new(Transfer::default());
+        self.transfer = Some(t.clone());
+        let n = self.notifier();
+        self.rt.spawn(async move {
+            n.send(match update::download(&rel, &t).await {
+                Ok(bytes) => Msg::UpdateDownloaded(bytes),
+                Err(e) => Msg::UpdateFailed { cancelled: e.is::<Cancelled>(), err: format!("{e:#}") },
+            })
+        });
+    }
+
+    fn on_update_downloaded(&mut self, bytes: Vec<u8>) {
+        self.transfer = None;
+        match update::install(&bytes) {
+            Ok(exe) => match std::process::Command::new(&exe).spawn() {
+                Ok(_) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => {
+                    self.update = None;
+                    self.info("Update installed", &format!("The update was installed but S3 Surfer could not restart ({e}).\nPlease close and start it again."));
+                }
+            },
+            Err(e) => self.update_failed(format!("{e:#}")),
+        }
+    }
+
+    fn update_failed(&mut self, text: String) {
+        self.status = "Update failed".into();
+        let page = self.update.as_ref().map(|r| r.page.clone()).unwrap_or_else(update::releases_page);
+        self.dialog = Dialog::UpdateFailed { text, page };
     }
 
     // ------------------------------------------------------------------ connection
@@ -380,6 +488,16 @@ impl App {
                     self.ctx.copy_text(text);
                     self.status = status;
                 }
+                Msg::UpdateChecked { result, manual } => self.on_update_checked(result, manual),
+                Msg::UpdateDownloaded(bytes) => self.on_update_downloaded(bytes),
+                Msg::UpdateFailed { err, cancelled } => {
+                    self.transfer = None;
+                    if cancelled {
+                        self.status = "Update cancelled.".into();
+                    } else {
+                        self.update_failed(err);
+                    }
+                }
                 _ => {} // stale listing results or bucket lists from a previous connection
             }
         }
@@ -465,6 +583,12 @@ impl App {
                 _ => self.info("Rename", "Select a single file to rename."),
             },
             Action::Properties => self.properties(),
+            Action::CheckUpdates => self.check_updates(true),
+            Action::ShowUpdate => {
+                if let Some(rel) = self.update.clone() {
+                    self.dialog = Dialog::Update(rel);
+                }
+            }
             Action::Up => {
                 if self.nav.up() {
                     self.list.set_filter("");
@@ -605,7 +729,22 @@ impl App {
                 },
             },
             Dialog::Connections(m) => self.save_manager(m),
+            Dialog::Update(rel) => self.start_update(rel),
+            Dialog::UpdateFailed { page, .. } => {
+                let _ = open::that_detached(page);
+            }
             Dialog::Info { .. } | Dialog::None => {}
+        }
+    }
+
+    /// The secondary action of a dialog.
+    fn alt(&mut self, dialog: Dialog) {
+        if let Dialog::Update(rel) = dialog {
+            self.store.skip_version = rel.version.to_string();
+            self.update = None;
+            if let Err(e) = self.store.save() {
+                self.show_error("Could not save settings", e);
+            }
         }
     }
 
@@ -685,6 +824,18 @@ impl App {
                     }
                 });
                 ui.add_space(4.0);
+
+                // update available
+                if let Some(rel) = &self.update {
+                    let label = format!("Update to {}", rel.version);
+                    if theme::button(ui, Kind::Secondary, Some(Icon::Download), &label, self.transfer.is_none())
+                        .on_hover_text("A new version of S3 Surfer is available")
+                        .clicked()
+                    {
+                        actions.push(Action::ShowUpdate);
+                    }
+                    ui.add_space(4.0);
+                }
 
                 // search / filter
                 let search_w = (ui.available_width() * 0.32).clamp(180.0, 300.0);
@@ -884,7 +1035,7 @@ impl App {
             });
         });
         ui.add_space(4.0);
-        let footer_h = 40.0;
+        let footer_h = 96.0;
         egui::ScrollArea::vertical().max_height(ui.available_height() - footer_h).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             if self.buckets.is_empty() {
@@ -900,6 +1051,12 @@ impl App {
         });
 
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            ui.label(RichText::new(format!("Version {}", update::current_version())).size(11.0).color(p.text_faint));
+            ui.add_space(2.0);
+            let label = if self.checking_update { "Checking for updates..." } else { "Check for updates" };
+            if theme::nav_row(ui, Icon::Refresh, label, false).clicked() && !self.checking_update {
+                actions.push(Action::CheckUpdates);
+            }
             if theme::nav_row(ui, Icon::Sliders, "Manage connections", false).clicked() {
                 actions.push(Action::Connections);
             }
@@ -1315,6 +1472,43 @@ impl App {
                     buttons(ui, "Confirm", Kind::Primary, Some("Cancel"), &mut outcome);
                 }
                 Dialog::Connections(m) => connection_manager(ui, m, &active, &self.store.path, &mut outcome),
+                Dialog::Update(rel) => {
+                    dialog_title(ui, Icon::Download, "Update available", p.accent);
+                    let text = format!("S3 Surfer {} is available. You have {}.", rel.version, update::current_version());
+                    ui.label(RichText::new(text).color(p.text));
+                    if !rel.notes.is_empty() {
+                        ui.add_space(8.0);
+                        egui::Frame::new().fill(p.bg).corner_radius(theme::RADIUS).inner_margin(Margin::same(10)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                                ui.add(egui::Label::new(RichText::new(rel.notes.as_str()).size(12.5).color(p.text_dim)).selectable(true));
+                            });
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("S3 Surfer will restart after the update is installed.").size(12.0).color(p.text_faint));
+                    ui.add_space(20.0);
+                    ui.horizontal(|ui| {
+                        if theme::button(ui, Kind::Ghost, None, "Skip this version", true).clicked() {
+                            outcome = Outcome::Alt;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if theme::button(ui, Kind::Primary, Some(Icon::Download), "Update & restart", true).clicked() {
+                                outcome = Outcome::Confirm;
+                            }
+                            if theme::button(ui, Kind::Ghost, None, "Later", true).clicked() {
+                                outcome = Outcome::Close;
+                            }
+                        });
+                    });
+                }
+                Dialog::UpdateFailed { text, .. } => {
+                    dialog_title(ui, Icon::Info, "Update failed", p.danger);
+                    ui.add(egui::Label::new(RichText::new(text.as_str()).color(p.text_dim)).selectable(true));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("You can download the new version from the release page instead.").size(12.5).color(p.text_dim));
+                    buttons(ui, "Open release page", Kind::Primary, Some("Close"), &mut outcome);
+                }
                 Dialog::None => {}
             }
         });
@@ -1325,6 +1519,7 @@ impl App {
             Outcome::Keep => self.dialog = dialog,
             Outcome::Close => {}
             Outcome::Confirm => self.confirm(dialog),
+            Outcome::Alt => self.alt(dialog),
         }
     }
 

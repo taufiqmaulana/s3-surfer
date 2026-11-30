@@ -9,6 +9,7 @@ mod manager;
 mod ops;
 mod s3;
 mod theme;
+mod update;
 
 use eframe::egui;
 
