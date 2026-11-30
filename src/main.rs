@@ -1,0 +1,57 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod config;
+mod http;
+mod s3;
+
+use eframe::egui;
+
+/// Release builds have no console, so record panics to a log file next to the
+/// executable (falls back to %TEMP%) and tell the user where it is.
+fn install_panic_logger() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info); // still print to the console in debug builds
+        let report = format!(
+            "[{}] s3browser {} panicked on thread '{}'\n{info}\n\nBacktrace:\n{}\n\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+            env!("CARGO_PKG_VERSION"),
+            std::thread::current().name().unwrap_or("<unnamed>"),
+            std::backtrace::Backtrace::force_capture(),
+        );
+        let dirs = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let mut written = None;
+        for dir in dirs.into_iter().chain([std::env::temp_dir()]) {
+            let path = dir.join("s3browser-crash.log");
+            let ok = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, report.as_bytes()))
+                .is_ok();
+            if ok {
+                written = Some(path);
+                break;
+            }
+        }
+        let where_ = written.map(|p| p.display().to_string()).unwrap_or_else(|| "(could not write log)".into());
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("S3 Browser crashed")
+            .set_description(format!("{info}\n\nDetails were written to:\n{where_}"))
+            .show();
+    }));
+}
+
+fn main() -> eframe::Result {
+    install_panic_logger();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("S3 Browser")
+            .with_inner_size([1150.0, 720.0])
+            .with_min_inner_size([700.0, 400.0]),
+        ..Default::default()
+    };
+    eframe::run_native("S3 Browser", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+}
