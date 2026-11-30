@@ -1,4 +1,8 @@
-# S3 Surfer
+<p align="center">
+  <img src="assets/icon-256.png" alt="S3 Surfer icon" width="128" height="128">
+</p>
+
+<h1 align="center">S3 Surfer</h1>
 
 A fast, native desktop browser for S3-compatible object storage — AWS S3, MinIO, Ceph, Wasabi and anything else that speaks the S3 API.
 
