@@ -89,7 +89,7 @@ pub async fn mkdir(s3: Arc<S3>, bucket: String, key: String, name: String) -> Re
 
 /// Where `open_file` puts its temporary copy.
 pub fn temp_copy_path(name: &str) -> PathBuf {
-    let base = std::env::temp_dir().join("s3browser");
+    let base = std::env::temp_dir().join("s3surfer");
     safe_local_path(&base, name).unwrap_or_else(|| base.join("download"))
 }
 
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn walks_nested_folders() {
-        let root = std::env::temp_dir().join(format!("s3browser-walk-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("s3surfer-walk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("a/b")).unwrap();
         std::fs::create_dir_all(root.join("empty")).unwrap();

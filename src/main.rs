@@ -19,7 +19,7 @@ fn install_panic_logger() {
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info); // still print to the console in debug builds
         let report = format!(
-            "[{}] s3browser {} panicked on thread '{}'\n{info}\n\nBacktrace:\n{}\n\n",
+            "[{}] s3surfer {} panicked on thread '{}'\n{info}\n\nBacktrace:\n{}\n\n",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
             env!("CARGO_PKG_VERSION"),
             std::thread::current().name().unwrap_or("<unnamed>"),
@@ -28,7 +28,7 @@ fn install_panic_logger() {
         let dirs = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
         let mut written = None;
         for dir in dirs.into_iter().chain([std::env::temp_dir()]) {
-            let path = dir.join("s3browser-crash.log");
+            let path = dir.join("s3surfer-crash.log");
             let ok = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -43,7 +43,7 @@ fn install_panic_logger() {
         let where_ = written.map(|p| p.display().to_string()).unwrap_or_else(|| "(could not write log)".into());
         let _ = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("S3 Browser crashed")
+            .set_title("S3 Surfer crashed")
             .set_description(format!("{info}\n\nDetails were written to:\n{where_}"))
             .show();
     }));
@@ -53,11 +53,11 @@ fn main() -> eframe::Result {
     install_panic_logger();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("S3 Browser")
+            .with_title("S3 Surfer")
             .with_decorations(false)
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 520.0]),
         ..Default::default()
     };
-    eframe::run_native("S3 Browser", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    eframe::run_native("S3 Surfer", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
 }

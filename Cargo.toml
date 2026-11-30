@@ -1,5 +1,5 @@
 [package]
-name = "s3browser"
+name = "s3surfer"
 version = "0.1.0"
 edition = "2024"
 description = "Desktop browser for S3-compatible object storage"

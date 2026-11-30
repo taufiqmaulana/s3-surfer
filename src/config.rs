@@ -90,7 +90,7 @@ impl Store {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let mut out = String::from("# S3 Browser connection profiles\n");
+        let mut out = String::from("# S3 Surfer connection profiles\n");
         if !self.last.is_empty() {
             out += &format!("last={}\n", self.last);
         }
@@ -213,7 +213,7 @@ mod tests {
         a.bucket = "data".into();
         let mut b = Config::new_named("local minio");
         b.url = "http://localhost:9000".into();
-        let dir = std::env::temp_dir().join(format!("s3browser-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("s3surfer-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(STORE_FILE);
         let store = Store { path: path.clone(), connections: vec![a.clone(), b.clone()], last: "prod".into(), theme: "dark".into() };

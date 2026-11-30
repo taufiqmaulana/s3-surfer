@@ -206,7 +206,7 @@ impl App {
         self.path_edit.clear();
         self.list.reset();
         self.loading = false;
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Title("S3 Browser".into()));
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Title("S3 Surfer".into()));
     }
 
     fn disconnect(&mut self) {
@@ -311,7 +311,7 @@ impl App {
         self.loading = true;
         self.path_edit = self.nav.prefix.clone();
         self.status = format!("Loading {} ...", self.nav.s3_url());
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("S3 Browser - {} - {}", self.cfg.name, self.nav.s3_url())));
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("S3 Surfer - {} - {}", self.cfg.name, self.nav.s3_url())));
 
         let (n, current) = (self.notifier(), self.generation.clone());
         let (bucket, prefix) = (self.nav.bucket.clone(), self.nav.prefix.clone());
@@ -630,7 +630,7 @@ impl App {
                 icons::logo(ui.painter(), r, p.accent, p.accent2);
                 ui.add_space(4.0);
                 ui.label(RichText::new("S3").font(theme::semibold(16.0)).color(p.text));
-                ui.label(RichText::new("Browser").font(FontId::proportional(16.0)).color(p.text_dim));
+                ui.label(RichText::new("Surfer").font(FontId::proportional(16.0)).color(p.text_dim));
             });
 
             let busy_nav = self.s3.is_none();
