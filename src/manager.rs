@@ -78,6 +78,12 @@ impl Manager {
     pub fn validate(&mut self) -> Result<Vec<Config>, String> {
         for (_, c) in &mut self.items {
             c.name = c.name.trim().to_string();
+            c.buckets.retain(|b| !b.name.trim().is_empty());
+            for b in &mut c.buckets {
+                b.name = b.name.trim().to_string();
+                b.alias = b.alias.trim().to_string();
+                b.description = b.description.trim().to_string();
+            }
         }
         let list: Vec<Config> = self.items.iter().map(|(_, c)| c.clone()).collect();
         let res = match config::validate_names(&list) {
@@ -117,6 +123,7 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::BucketDef;
 
     fn cfg(name: &str) -> Config {
         Config { url: "http://x".into(), access_key: "a".into(), secret_key: "s".into(), ..Config::new_named(name) }
@@ -150,7 +157,10 @@ mod tests {
     fn validate_trims_and_checks_connect() {
         let mut m = Manager::new(&[cfg("a")], "a");
         m.selected_mut().name = "  b ".into();
-        assert_eq!(m.validate().unwrap()[0].name, "b");
+        m.selected_mut().buckets = vec![BucketDef::named(" x "), BucketDef::named("  ")];
+        let saved = m.validate().unwrap();
+        assert_eq!(saved[0].name, "b");
+        assert_eq!(saved[0].buckets, vec![BucketDef::named("x")]);
 
         m.selected_mut().url.clear();
         assert!(m.validate().is_ok()); // saving incomplete profiles is fine

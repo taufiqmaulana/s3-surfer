@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use crate::config::BucketDef;
 use crate::s3::{Entry, human_size};
 
 // ----------------------------------------------------------------------------- locations
@@ -25,26 +26,40 @@ pub fn parent_prefix(prefix: &str) -> Option<String> {
 
 /// Decide the bucket list and starting location after connecting.
 ///
-/// Listing buckets is often not permitted, so the configured default bucket and a
-/// command-line location are added to the list. A command-line location wins over the
-/// default bucket, which wins over the first listed bucket. Returns
-/// `(sorted bucket list, start bucket, start prefix)`; the start bucket may be empty.
+/// Listing buckets is often not permitted, so the connection's predefined buckets, its
+/// default bucket and a command-line location are merged into the listed ones. Predefined
+/// buckets come first in their configured order (keeping their alias and description),
+/// the rest follow sorted by name. A command-line location wins over the default bucket,
+/// which wins over the first predefined bucket, then the first listed one. Returns
+/// `(bucket list, start bucket, start prefix)`; the start bucket may be empty.
 pub fn initial_location(
-    mut list: Vec<String>,
+    listed: Vec<String>,
+    predefined: &[BucketDef],
     default_bucket: &str,
     start_at: Option<(String, String)>,
-) -> (Vec<String>, String, String) {
+) -> (Vec<BucketDef>, String, String) {
     let default = default_bucket.trim().to_string();
     let (start, prefix) = start_at.unwrap_or_else(|| {
-        let b = if default.is_empty() { list.first().cloned().unwrap_or_default() } else { default.clone() };
+        let b = if !default.is_empty() {
+            default.clone()
+        } else {
+            predefined.first().map(|b| b.name.clone()).or_else(|| listed.first().cloned()).unwrap_or_default()
+        };
         (b, String::new())
     });
-    for b in [&default, &start] {
-        if !b.is_empty() && !list.contains(b) {
+    let mut list: Vec<BucketDef> = Vec::new();
+    for b in predefined.iter().filter(|b| !b.name.is_empty()) {
+        if !list.iter().any(|o| o.name == b.name) {
             list.push(b.clone());
         }
     }
-    list.sort();
+    let fixed = list.len();
+    for name in listed.into_iter().chain([default, start.clone()]) {
+        if !name.is_empty() && !list.iter().any(|o| o.name == name) {
+            list.push(BucketDef::named(name));
+        }
+    }
+    list[fixed..].sort_by(|a, b| a.name.cmp(&b.name));
     (list, start, prefix)
 }
 
@@ -401,18 +416,29 @@ mod tests {
 
     #[test]
     fn initial_location_prefers_cli_then_default_then_first() {
+        let names = |l: &[BucketDef]| l.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
         let list = vec!["z".to_string(), "m".to_string()];
-        let (l, b, p) = initial_location(list.clone(), " dflt ", Some(("cli".into(), "x/".into())));
-        assert_eq!((l, b.as_str(), p.as_str()), (vec!["cli".into(), "dflt".into(), "m".into(), "z".into()], "cli", "x/"));
+        let (l, b, p) = initial_location(list.clone(), &[], " dflt ", Some(("cli".into(), "x/".into())));
+        assert_eq!((names(&l), b.as_str(), p.as_str()), (vec!["cli".into(), "dflt".into(), "m".into(), "z".into()], "cli", "x/"));
 
-        let (l, b, _) = initial_location(list.clone(), "dflt", None);
+        let (l, b, _) = initial_location(list.clone(), &[], "dflt", None);
         assert_eq!((l.len(), b.as_str()), (3, "dflt"));
 
-        let (_, b, _) = initial_location(list, "", None);
+        let (_, b, _) = initial_location(list.clone(), &[], "", None);
         assert_eq!(b, "z"); // first as listed, before sorting
 
-        let (l, b, _) = initial_location(vec![], "", None);
+        let (l, b, _) = initial_location(vec![], &[], "", None);
         assert!(l.is_empty() && b.is_empty());
+
+        // predefined buckets lead in their own order, keep their alias, and are not duplicated
+        let pre = vec![
+            BucketDef { name: "z".into(), alias: "Zed".into(), description: "last".into() },
+            BucketDef::named("b"),
+        ];
+        let (l, b, _) = initial_location(list, &pre, "", None);
+        assert_eq!((names(&l), b.as_str()), (vec!["z".into(), "b".into(), "m".into()], "z"));
+        assert_eq!(l[0].label(), "Zed");
+        assert_eq!(l[2].label(), "m");
     }
 
     #[test]

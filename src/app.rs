@@ -15,7 +15,7 @@ use eframe::egui::{self, Align, Color32, FontId, Key, Layout, Margin, Rect, Rich
 use egui_extras::{Column, TableBuilder};
 
 use crate::browser::{self, Click, Listing, Nav, SortCol};
-use crate::config::{Config, Store};
+use crate::config::{BucketDef, Config, Store};
 use crate::manager::{AfterSave, Manager};
 use crate::ops::{self, file_name};
 use crate::icons::{self, Icon};
@@ -122,7 +122,7 @@ pub struct App {
     conn_gen: u64,
     s3: Option<Arc<S3>>,
 
-    buckets: Vec<String>,
+    buckets: Vec<BucketDef>,
     nav: Nav,
     path_edit: String,
     /// the address bar shows an editable prefix instead of breadcrumbs
@@ -317,6 +317,11 @@ impl App {
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Title("S3 Surfer".into()));
     }
 
+    /// Display name of the current bucket: its alias if one is configured.
+    fn bucket_label(&self) -> &str {
+        self.buckets.iter().find(|b| b.name == self.nav.bucket).map(BucketDef::label).unwrap_or(&self.nav.bucket)
+    }
+
     fn disconnect(&mut self) {
         self.reset_browser();
         self.cfg = Config::default();
@@ -389,7 +394,7 @@ impl App {
     }
 
     fn on_buckets(&mut self, list: Vec<String>) {
-        let (list, bucket, prefix) = browser::initial_location(list, &self.cfg.bucket, self.start_at.take());
+        let (list, bucket, prefix) = browser::initial_location(list, &self.cfg.buckets, &self.cfg.bucket, self.start_at.take());
         self.buckets = list;
         if bucket.is_empty() {
             self.nav.clear();
@@ -924,7 +929,9 @@ impl App {
                 // crumbs: bucket / seg / seg ... (middle collapsed when deep)
                 let segs: Vec<&str> = self.nav.prefix.split('/').filter(|s| !s.is_empty()).collect();
                 let last = segs.len();
-                if crumb(ui, &self.nav.bucket, last == 0).clicked() {
+                let root = crumb(ui, self.bucket_label(), last == 0);
+                let root = if self.bucket_label() != self.nav.bucket { root.on_hover_text(&self.nav.bucket) } else { root };
+                if root.clicked() {
                     go = Some(String::new());
                 }
                 let skip_to = last.saturating_sub(3);
@@ -1049,8 +1056,13 @@ impl App {
                 ui.label(RichText::new(msg).size(12.5).color(p.text_faint));
             }
             for b in &self.buckets {
-                if theme::nav_row(ui, Icon::Bucket, b, *b == self.nav.bucket).clicked() {
-                    go_bucket = Some(b.clone());
+                let mut resp = theme::nav_row(ui, Icon::Bucket, b.label(), b.name == self.nav.bucket);
+                if b.label() != b.name || !b.description.is_empty() {
+                    let tip = [b.name.as_str(), b.description.as_str()].into_iter().filter(|t| !t.is_empty());
+                    resp = resp.on_hover_text(tip.collect::<Vec<_>>().join("\n"));
+                }
+                if resp.clicked() {
+                    go_bucket = Some(b.name.clone());
                 }
             }
         });
@@ -1085,7 +1097,7 @@ impl App {
                 .rsplit('/')
                 .next()
                 .filter(|s| !s.is_empty())
-                .unwrap_or(if self.nav.bucket.is_empty() { "Files" } else { &self.nav.bucket });
+                .unwrap_or(if self.nav.bucket.is_empty() { "Files" } else { self.bucket_label() });
             ui.label(RichText::new(title).font(theme::semibold(22.0)).color(p.text));
             if self.loading {
                 ui.add_space(4.0);
@@ -1738,6 +1750,7 @@ fn connection_manager(ui: &mut Ui, m: &mut Manager, active: &str, store_path: &P
                     .size(11.5)
                     .color(p.text_faint),
             );
+            bucket_editor(ui, &mut c.buckets, full);
             if !c.is_complete() {
                 theme::chip(ui, "Endpoint URL, access key and secret key are required", p.warn);
             }
@@ -1764,6 +1777,60 @@ fn connection_manager(ui: &mut Ui, m: &mut Manager, active: &str, store_path: &P
                 *outcome = Outcome::Close;
             }
         });
+    });
+}
+
+/// Editable table of a profile's predefined buckets (name, alias, description).
+fn bucket_editor(ui: &mut Ui, buckets: &mut Vec<BucketDef>, width: f32) {
+    let p = Palette::of(ui.ctx());
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Predefined buckets").size(12.0).color(p.text_dim));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if theme::button(ui, Kind::Ghost, Some(Icon::Plus), "Add bucket", true).clicked() {
+                    buckets.push(BucketDef::default());
+                }
+            });
+        });
+        if buckets.is_empty() {
+            ui.label(
+                RichText::new("Always shown in the sidebar, even when the server does not allow listing buckets. Add an alias or description to label them.")
+                    .size(11.5)
+                    .color(p.text_faint),
+            );
+            return;
+        }
+        let gap = 8.0;
+        let trash = 28.0;
+        let (name_w, alias_w) = (140.0, 120.0);
+        let desc_w = width - name_w - alias_w - trash - gap * 3.0;
+        let mut remove = None;
+        egui::ScrollArea::vertical().id_salt("bucket_defs").max_height(150.0).auto_shrink([false, true]).show(ui, |ui| {
+            for (i, b) in buckets.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let cell = |ui: &mut Ui, v: &mut String, hint: &str, w: f32| {
+                        ui.add(
+                            egui::TextEdit::singleline(v)
+                                .hint_text(RichText::new(hint).color(p.text_faint))
+                                .margin(Margin::symmetric(8, 6))
+                                .desired_width(w),
+                        );
+                    };
+                    cell(ui, &mut b.name, "bucket-name", name_w);
+                    cell(ui, &mut b.alias, "alias", alias_w);
+                    cell(ui, &mut b.description, "description", desc_w);
+                    if theme::icon_button(ui, Icon::Trash, "Remove", true).clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+        });
+        if let Some(i) = remove {
+            buckets.remove(i);
+        }
     });
 }
 

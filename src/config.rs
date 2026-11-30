@@ -16,6 +16,45 @@ pub struct Config {
     pub bucket: String,
     pub region: String,
     pub verify_ssl: String,
+    /// Buckets always shown in the sidebar, even when listing buckets is not permitted.
+    pub buckets: Vec<BucketDef>,
+}
+
+/// A predefined bucket with an optional display alias and description.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BucketDef {
+    pub name: String,
+    pub alias: String,
+    pub description: String,
+}
+
+impl BucketDef {
+    pub fn named(name: impl Into<String>) -> Self {
+        BucketDef { name: name.into(), ..Default::default() }
+    }
+
+    /// The alias if set, else the bucket name.
+    pub fn label(&self) -> &str {
+        if self.alias.trim().is_empty() { &self.name } else { self.alias.trim() }
+    }
+
+    /// Stored as `name|alias|description`; the description may itself contain `|`.
+    fn encode(&self) -> String {
+        let flat = |s: &str| s.trim().lines().map(str::trim).collect::<Vec<_>>().join(" ");
+        let alias = flat(&self.alias).replace('|', "/");
+        let desc = flat(&self.description);
+        match (alias.is_empty(), desc.is_empty()) {
+            (true, true) => self.name.trim().to_string(),
+            (_, true) => format!("{}|{alias}", self.name.trim()),
+            _ => format!("{}|{alias}|{desc}", self.name.trim()),
+        }
+    }
+
+    fn decode(v: &str) -> Option<Self> {
+        let mut it = v.splitn(3, '|').map(|s| s.trim().to_string());
+        let name = it.next().filter(|n| !n.is_empty())?;
+        Some(BucketDef { name, alias: it.next().unwrap_or_default(), description: it.next().unwrap_or_default() })
+    }
 }
 
 pub enum Verify {
@@ -64,6 +103,7 @@ impl Config {
             "S3_BUCKET" => self.bucket = v,
             "S3_REGION" => self.region = v,
             "S3_VERIFY_SSL" => self.verify_ssl = v,
+            "S3_PREDEFINED_BUCKET" => self.buckets.extend(BucketDef::decode(&v)),
             _ => {}
         }
     }
@@ -112,6 +152,9 @@ impl Store {
             for (k, v) in c.pairs() {
                 out += &format!("{k}={v}\n");
             }
+            for b in c.buckets.iter().filter(|b| !b.name.trim().is_empty()) {
+                out += &format!("S3_PREDEFINED_BUCKET={}\n", b.encode());
+            }
         }
         std::fs::write(&self.path, out)
     }
@@ -129,6 +172,15 @@ pub fn validate_names(list: &[Config]) -> Result<(), String> {
         }
         if list[..i].iter().any(|o| o.name.trim().eq_ignore_ascii_case(n)) {
             return Err(format!("There is more than one connection named \"{n}\"."));
+        }
+        for (j, b) in c.buckets.iter().enumerate() {
+            let bn = b.name.trim();
+            if bn.contains(['|', '/', ' ']) {
+                return Err(format!("\"{n}\": bucket name \"{bn}\" must not contain '|', '/' or spaces."));
+            }
+            if c.buckets[..j].iter().any(|o| o.name.trim() == bn) {
+                return Err(format!("\"{n}\": bucket \"{bn}\" is listed more than once."));
+            }
         }
     }
     Ok(())
@@ -223,6 +275,11 @@ mod tests {
         a.access_key = "AK".into();
         a.secret_key = "S/K+=x=".into();
         a.bucket = "data".into();
+        a.buckets = vec![
+            BucketDef::named("logs"),
+            BucketDef { name: "raw-2024".into(), alias: "Raw data".into(), description: String::new() },
+            BucketDef { name: "arch".into(), alias: String::new(), description: "cold | archive".into() },
+        ];
         let mut b = Config::new_named("local minio");
         b.url = "http://localhost:9000".into();
         let dir = std::env::temp_dir().join(format!("s3surfer-test-{}", std::process::id()));
@@ -254,5 +311,9 @@ mod tests {
         assert!(validate_names(&[Config::new_named(" ")]).is_err());
         assert!(validate_names(&[Config::new_named("A"), Config::new_named("a")]).is_err());
         assert!(validate_names(&[Config::new_named("x]")]).is_err());
+        let dup = Config { buckets: vec![BucketDef::named("b"), BucketDef::named("b")], ..Config::new_named("a") };
+        assert!(validate_names(&[dup]).is_err());
+        let bad = Config { buckets: vec![BucketDef::named("a|b")], ..Config::new_named("a") };
+        assert!(validate_names(&[bad]).is_err());
     }
 }

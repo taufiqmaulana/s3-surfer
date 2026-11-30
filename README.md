@@ -32,6 +32,14 @@ On first launch open **Manage connections** and add a profile with:
 | Region      | `us-east-1`              |
 | Verify SSL  | `true`, `false`, or a path to a CA file |
 
+### Predefined buckets
+
+Many credentials are not allowed to list buckets. Under **Predefined buckets** in the connection manager you can add buckets that always appear in the sidebar, each with an optional **alias** (shown instead of the bucket name) and **description** (shown on hover). Predefined buckets come first, in the order you entered them, followed by any other buckets the server lists. In `connections.ini` each one is a line of the form:
+
+```ini
+S3_PREDEFINED_BUCKET=bucket-name|Alias|Description
+```
+
 Profiles are stored in `connections.ini` next to the executable. An existing `.env` with `S3_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGION` and `S3_VERIFY_SSL` is imported automatically as a profile named `default`.
 
 ### Keyboard shortcuts
