@@ -75,6 +75,8 @@ pub struct Store {
     pub path: PathBuf,
     pub connections: Vec<Config>,
     pub last: String,
+    /// UI theme: "system", "light" or "dark" (empty means system)
+    pub theme: String,
 }
 
 impl Store {
@@ -91,6 +93,9 @@ impl Store {
         let mut out = String::from("# S3 Browser connection profiles\n");
         if !self.last.is_empty() {
             out += &format!("last={}\n", self.last);
+        }
+        if !self.theme.is_empty() {
+            out += &format!("theme={}\n", self.theme);
         }
         for c in &self.connections {
             out += &format!("\n[{}]\n", c.name);
@@ -170,6 +175,7 @@ fn parse_store(text: &str, path: PathBuf) -> Store {
         match store.connections.last_mut() {
             Some(c) => c.set(k.trim(), unquote(v)),
             None if k.trim() == "last" => store.last = unquote(v),
+            None if k.trim() == "theme" => store.theme = unquote(v),
             None => {}
         }
     }
@@ -210,11 +216,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("s3browser-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(STORE_FILE);
-        let store = Store { path: path.clone(), connections: vec![a.clone(), b.clone()], last: "prod".into() };
+        let store = Store { path: path.clone(), connections: vec![a.clone(), b.clone()], last: "prod".into(), theme: "dark".into() };
         store.save().unwrap();
         let back = parse_store(&std::fs::read_to_string(&path).unwrap(), path);
         assert_eq!(back.connections, vec![a, b]);
         assert_eq!(back.last, "prod");
+        assert_eq!(back.theme, "dark");
         assert_eq!(back.initial().unwrap().name, "prod");
         let _ = std::fs::remove_dir_all(dir);
     }
